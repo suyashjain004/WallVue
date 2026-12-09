@@ -462,12 +462,16 @@ private struct BatteryPane: View {
             Text("WallVue only reads whether the camera, microphone or screen is in use. It never sees or hears anything, and asks for no permission.")
         }
 
-        Section("Battery") {
+        Section {
             Toggle(isOn: $pauseOnBattery) {
                 Text("Pause on battery")
                 Text("Holds the frame while your Mac is unplugged and plays again when you plug it in.")
             }
             Toggle("Pause in Low Power Mode", isOn: $pauseInLowPowerMode)
+        } header: {
+            Text("Battery")
+        } footer: {
+            Text("When one of these holds the wallpaper still, pressing Play asks first, says roughly how much battery it uses, and plays until you plug in.")
         }
 
         Section {

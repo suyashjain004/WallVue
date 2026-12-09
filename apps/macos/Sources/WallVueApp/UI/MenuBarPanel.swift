@@ -77,7 +77,7 @@ struct MenuBarPanel: View {
                 .help("Open WallVue")
                 .accessibilityLabel("Open WallVue")
             Menu {
-                Button(engine.userPaused ? "Play" : "Pause") { engine.togglePause() }
+                Button(engine.isPlaying ? "Pause" : "Play") { model.playPause() }
                     .disabled(!engine.isActive)
                 Button("Keyboard Shortcuts…") { showSettings(.shortcuts) }
                 Divider()
@@ -121,12 +121,12 @@ struct MenuBarPanel: View {
                 .accessibilityLabel("Previous")
 
             Button {
-                if engine.isActive { engine.togglePause() } else { engine.step(by: 1) }
+                model.playPause()
             } label: {
-                Image(systemName: engine.isActive && !engine.userPaused ? "pause.fill" : "play.fill")
+                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
             }
             .buttonStyle(CircleButtonStyle(diameter: 56))
-            .accessibilityLabel(engine.isActive && !engine.userPaused ? "Pause" : "Play")
+            .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
             Button { engine.step(by: 1) } label: { Image(systemName: "forward.fill") }
                 .buttonStyle(CircleButtonStyle(diameter: 40))

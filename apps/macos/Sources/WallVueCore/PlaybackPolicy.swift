@@ -18,6 +18,9 @@ public struct PlaybackEnvironment: Equatable, Sendable {
     public var microphoneInUse = false
     /// Some app is capturing the screen (sharing or recording it).
     public var screenShared = false
+    /// The person chose "Play Anyway" while on battery: the battery and
+    /// Low Power Mode rules are set aside until the Mac is plugged in.
+    public var playOnBatteryAnyway = false
 
     public init() {}
 }
@@ -77,8 +80,8 @@ public enum PlaybackPolicy {
         // Power and heat before occlusion, so the UI reports the cause the
         // user can actually act on.
         if rules.pauseWhenHot && env.thermallyConstrained { return .pause(.thermal) }
-        if rules.pauseInLowPowerMode && env.lowPowerMode { return .pause(.lowPowerMode) }
-        if rules.pauseOnBattery && env.onBattery { return .pause(.battery) }
+        if rules.pauseInLowPowerMode && env.lowPowerMode && !env.playOnBatteryAnyway { return .pause(.lowPowerMode) }
+        if rules.pauseOnBattery && env.onBattery && !env.playOnBatteryAnyway { return .pause(.battery) }
         if rules.pauseWhenCovered && !env.desktopVisible { return .pause(.covered) }
         return .play
     }

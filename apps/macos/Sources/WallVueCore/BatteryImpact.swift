@@ -1,0 +1,38 @@
+import Foundation
+
+/// A rough estimate of how much battery a video wallpaper uses, for the
+/// warning shown when someone plays one while the Mac is on battery.
+///
+/// The cost has two parts: a fixed one for keeping a full-screen video
+/// layer on screen, and one that grows with the number of pixels decoded
+/// per second. The constants are deliberately on the cautious side; they
+/// are an estimate, and the warning says so.
+public enum BatteryImpact {
+    /// Watts for showing any video wallpaper at all.
+    public static let baseWatts = 0.5
+    /// Extra watts for decoding 3840×2160 at 30 frames a second.
+    public static let wattsPer4K30 = 1.0
+
+    /// Estimated extra power draw, in watts, for a video of this size and
+    /// frame rate. Unknown sizes or rates count as 4K at 30 fps.
+    public static func extraWatts(width: Int, height: Int, frameRate: Double) -> Double {
+        let pixels = width > 0 && height > 0 ? Double(width * height) : 3840 * 2160
+        let rate = frameRate > 0 ? min(frameRate, 120) : 30
+        let load = (pixels * rate) / (3840 * 2160 * 30)
+        return baseWatts + wattsPer4K30 * load
+    }
+
+    /// Percentage of a full battery used per hour, rounded up to a whole
+    /// number and at least 1. Nil when the battery size is unknown.
+    public static func percentPerHour(extraWatts: Double, batteryWattHours: Double?) -> Int? {
+        guard let capacity = batteryWattHours, capacity > 1, extraWatts > 0 else { return nil }
+        return max(1, Int((extraWatts / capacity * 100).rounded(.up)))
+    }
+
+    /// "2 h 05 min", for macOS's own estimate of time left.
+    public static func timeLeftLabel(seconds: Double) -> String? {
+        guard seconds.isFinite, seconds > 60 else { return nil }
+        let minutes = Int(seconds / 60)
+        return minutes >= 60 ? String(format: "%d h %02d min", minutes / 60, minutes % 60) : "\(minutes) min"
+    }
+}

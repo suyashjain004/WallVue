@@ -18,6 +18,9 @@ final class WallpaperEngine {
     private(set) var state = EngineState()
     private(set) var displays: [DisplayInfo] = []
     private(set) var userPaused = false
+    /// Set by "Play Anyway": the battery rules are ignored until the Mac is
+    /// plugged in, the wallpaper is stopped or WallVue quits.
+    private(set) var playingOnBatteryAnyway = false
     /// Why the main display is not playing, if it isn't.
     private(set) var pauseReason: PauseReason?
     private(set) var schedule = DaySchedule()
@@ -103,7 +106,14 @@ final class WallpaperEngine {
 
         Log.info(.playback, "Engine starting: \(library.wallpapers.count) wallpapers in the library, resume=\(settings.restoreOnLaunch), current=\(state.defaultWallpaperID.map { String($0.uuidString.prefix(8)) } ?? "none")")
         installObservers()
-        power.onChange = { [weak self] in self?.applyPlayback() }
+        power.onChange = { [weak self] in
+            guard let self else { return }
+            if self.playingOnBatteryAnyway, !self.power.onBattery, !self.power.lowPowerMode {
+                self.playingOnBatteryAnyway = false
+                Log.info(.playback, "Plugged in; battery rules apply again next time")
+            }
+            self.applyPlayback()
+        }
         power.start()
         calls.onChange = { [weak self] in self?.applyPlayback() }
         reconcile()
@@ -137,6 +147,40 @@ final class WallpaperEngine {
         applyPlayback()
     }
 
+    /// The wallpaper is actually moving on the main display.
+    var isPlaying: Bool { isActive && pauseReason == nil }
+
+    /// Held still only by a battery rule, which "Play Anyway" can lift.
+    var isHeldByBattery: Bool {
+        isActive && !userPaused && (pauseReason == .battery || pauseReason == .lowPowerMode)
+    }
+
+    func pause() {
+        guard isActive, !userPaused else { return }
+        userPaused = true
+        applyPlayback()
+    }
+
+    func resume() {
+        guard isActive, userPaused else { return }
+        userPaused = false
+        applyPlayback()
+    }
+
+    /// Plays even though the Mac is on battery or in Low Power Mode.
+    func playOnBatteryAnyway() {
+        guard isActive else { return }
+        Log.info(.playback, "Play anyway on battery (\(pauseReason?.rawValue ?? "no pause"))")
+        playingOnBatteryAnyway = true
+        userPaused = false
+        applyPlayback()
+    }
+
+    /// What the battery warning needs to know.
+    var batteryReport: (level: Int?, timeLeft: Double?, wattHours: Double?, lowPowerMode: Bool) {
+        (power.batteryLevel, power.timeRemaining, power.batteryWattHours, power.lowPowerMode)
+    }
+
     /// Steps the all-displays wallpaper forwards or backwards through the
     /// library (same kind as what is playing; videos by default).
     func step(by offset: Int) {
@@ -162,6 +206,7 @@ final class WallpaperEngine {
     /// before the app replaced them.
     func stop() {
         Log.info(.playback, "Stop wallpaper")
+        playingOnBatteryAnyway = false
         state.defaultWallpaperID = nil
         state.assignments = [:]
         userPaused = false
@@ -315,6 +360,7 @@ final class WallpaperEngine {
             env.onBattery = power.onBattery
             env.lowPowerMode = power.lowPowerMode
             env.thermallyConstrained = power.thermallyConstrained
+            env.playOnBatteryAnyway = playingOnBatteryAnyway
             env.cameraInUse = calls.signals.camera
             env.microphoneInUse = calls.signals.microphone
             env.screenShared = calls.signals.screen
@@ -452,7 +498,7 @@ final class WallpaperEngine {
         var lines = [
             "Active: \(isActive) · user paused: \(userPaused) · status: \(statusLabel) · pause reason: \(pauseReason?.rawValue ?? "none")",
             "Display asleep: \(displayAsleep) · session locked: \(sessionLocked)",
-            "Power: on battery \(power.onBattery) · Low Power Mode \(power.lowPowerMode) · hot \(power.thermallyConstrained)",
+            "Power: on battery \(power.onBattery) · Low Power Mode \(power.lowPowerMode) · hot \(power.thermallyConstrained) · battery \(power.batteryLevel.map { "\($0)%" } ?? "none") · play anyway \(playingOnBatteryAnyway)",
             "In use: camera \(calls.signals.camera) · microphone \(calls.signals.microphone) · screen captured \(calls.signals.screen)",
             "Desktop windows: \(windows.count) for \(displays.count) display(s)",
         ]

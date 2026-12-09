@@ -294,21 +294,17 @@ struct NowPlayingPill: View {
             Divider().frame(height: 26)
 
             Button {
-                if engine.isActive {
-                    engine.togglePause()
-                } else {
-                    engine.step(by: 1)
-                }
+                model.playPause()
             } label: {
-                Image(systemName: engine.isActive && !engine.userPaused ? "pause.fill" : "play.fill")
+                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.black)
                     .frame(width: 38, height: 38)
                     .background(.white, in: Circle())
             }
             .buttonStyle(.plain)
-            .help(engine.isActive && !engine.userPaused ? "Pause (⌥⌘P)" : "Play (⌥⌘P)")
-            .accessibilityLabel(engine.isActive && !engine.userPaused ? "Pause" : "Play")
+            .help(engine.isPlaying ? "Pause (⌥⌘P)" : "Play (⌥⌘P)")
+            .accessibilityLabel(engine.isPlaying ? "Pause" : "Play")
 
             icon(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: muted ? "Turn sound on" : "Mute", tint: .white) {
                 muted.toggle()

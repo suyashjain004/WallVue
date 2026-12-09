@@ -98,8 +98,7 @@ final class AppModel {
         hotKeys.register([
             // ⌃⌥⌘P — play or pause
             .init(keyCode: kVK_ANSI_P, modifiers: modifiers) { [weak self] in
-                guard let engine = self?.engine else { return }
-                if engine.isActive { engine.togglePause() } else { engine.step(by: 1) }
+                self?.playPause()
             },
             // ⌃⌥⌘M — sound on or off
             .init(keyCode: kVK_ANSI_M, modifiers: modifiers) {
@@ -194,6 +193,71 @@ final class AppModel {
         let fraction = catalogue.progress[id] ?? 1
         let more = getting.count > 1 ? " and \(getting.count - 1) more" : ""
         return fraction < 1 ? "Downloading \(entry.title)\(more) · \(Int(fraction * 100))%" : "Adding \(entry.title)\(more)…"
+    }
+
+    // MARK: Play and pause
+
+    /// What every Play/Pause control does. Pausing is immediate. Playing
+    /// while a battery rule holds the wallpaper still asks first, and plays
+    /// only if the person says so.
+    func playPause() {
+        guard engine.isActive else {
+            engine.step(by: 1)
+            return
+        }
+        if engine.isPlaying {
+            engine.pause()
+            return
+        }
+        engine.resume()
+        if engine.isHeldByBattery { confirmPlayOnBattery() }
+    }
+
+    private func confirmPlayOnBattery() {
+        let report = engine.batteryReport
+        let wallpaper = engine.current
+        let watts = BatteryImpact.extraWatts(
+            width: wallpaper?.width ?? 0, height: wallpaper?.height ?? 0, frameRate: wallpaper?.frameRate ?? 0
+        )
+        let percent = BatteryImpact.percentPerHour(extraWatts: watts, batteryWattHours: report.wattHours)
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if let level = report.level, level <= 20 {
+            alert.messageText = "Your battery is low (\(level)%)"
+        } else if report.lowPowerMode {
+            alert.messageText = "Low Power Mode is on"
+        } else if let level = report.level {
+            alert.messageText = "Your Mac is on battery (\(level)%)"
+        } else {
+            alert.messageText = "Your Mac is on battery"
+        }
+        var text = ""
+        if let percent {
+            text = "Playing \(wallpaper.map { "“\($0.title)”" } ?? "the wallpaper") uses about \(percent)% of your battery an hour, so your Mac will run down faster."
+        } else {
+            text = "Playing the wallpaper makes your Mac run down faster."
+        }
+        if let timeLeft = report.timeLeft.flatMap(BatteryImpact.timeLeftLabel) {
+            text += " macOS expects about \(timeLeft) left right now."
+        }
+        text += "\n\nIf you play it, it keeps playing until you plug in or pause it."
+        alert.informativeText = text
+        alert.addButton(withTitle: "Play Anyway")
+        alert.addButton(withTitle: "Keep Paused")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Always play on battery (changes Battery & Performance settings)"
+
+        NSApp.activate(ignoringOtherApps: true)
+        let choice = alert.runModal()
+        Log.info(.playback, "Battery question: \(choice == .alertFirstButtonReturn ? "play anyway" : "keep paused"), estimate \(percent.map { "\($0)%/h" } ?? "unknown")")
+        guard choice == .alertFirstButtonReturn else { return }
+        if alert.suppressionButton?.state == .on {
+            UserDefaults.standard.set(false, forKey: SettingsKey.pauseOnBattery)
+            UserDefaults.standard.set(false, forKey: SettingsKey.pauseInLowPowerMode)
+            Log.info(.app, "Battery pause rules turned off from the battery question")
+        }
+        engine.playOnBatteryAnyway()
     }
 
     // MARK: Playing in the background
@@ -510,7 +574,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("k")
         }
         CommandMenu("Wallpaper") {
-            Button(model.engine.userPaused ? "Play" : "Pause") { model.engine.togglePause() }
+            Button(model.engine.isPlaying ? "Pause" : "Play") { model.playPause() }
                 .keyboardShortcut("p", modifiers: [.option, .command])
                 .disabled(!model.engine.isActive)
             Button("Next Wallpaper") { model.engine.step(by: 1) }

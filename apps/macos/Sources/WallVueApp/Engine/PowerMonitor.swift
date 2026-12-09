@@ -53,4 +53,47 @@ final class PowerMonitor {
         }
         onBattery = (type as String) == "Battery Power"
     }
+
+    /// Battery charge in percent, if this Mac has a battery.
+    var batteryLevel: Int? {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef]
+        else { return nil }
+        for source in sources {
+            guard let info = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any],
+                  (info[kIOPSTypeKey] as? String) == kIOPSInternalBatteryType,
+                  let current = info[kIOPSCurrentCapacityKey] as? Int,
+                  let maximum = info[kIOPSMaxCapacityKey] as? Int, maximum > 0
+            else { continue }
+            return Int((Double(current) / Double(maximum) * 100).rounded())
+        }
+        return nil
+    }
+
+    /// macOS's estimate of the time left on battery, in seconds.
+    var timeRemaining: Double? {
+        let seconds = IOPSGetTimeRemainingEstimate()
+        return seconds > 0 ? seconds : nil
+    }
+
+    /// The battery's full charge in watt-hours, read from the battery's
+    /// own report. Nil on Macs without a battery.
+    var batteryWattHours: Double? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        func property(_ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }
+        // macOS 26 lists the capacity at the top level; macOS 27 moved it
+        // into the BatteryData dictionary.
+        let details = property("BatteryData") as? [String: Any] ?? [:]
+        func number(_ key: String) -> Double? {
+            ((property(key) ?? details[key]) as? NSNumber)?.doubleValue
+        }
+        guard let milliampHours = number("AppleRawMaxCapacity") ?? number("NominalChargeCapacity") ?? number("DesignCapacity"),
+              let millivolts = number("Voltage"), milliampHours > 0, millivolts > 0
+        else { return nil }
+        return milliampHours * millivolts / 1_000_000
+    }
 }
