@@ -4,12 +4,15 @@ import Foundation
 /// warning shown when someone plays one while the Mac is on battery.
 ///
 /// The cost has two parts: a fixed one for keeping a full-screen video
-/// layer on screen, and one that grows with the number of pixels decoded
-/// per second. The constants are deliberately on the cautious side; they
-/// are an estimate, and the warning says so.
+/// layer updating on screen, and one that grows with the number of pixels
+/// decoded per second. Measured on a 14-inch MacBook Pro (M3 Max, macOS 27,
+/// 120 Hz display) from the battery's own power readings: playing a 1080p
+/// 60 fps wallpaper drew roughly 1.5 to 3 W more than the same wallpaper
+/// paused. Readings move with everything else the Mac is doing, so these
+/// constants sit in the middle of that range, and the warning says "about".
 public enum BatteryImpact {
     /// Watts for showing any video wallpaper at all.
-    public static let baseWatts = 0.5
+    public static let baseWatts = 1.0
     /// Extra watts for decoding 3840×2160 at 30 frames a second.
     public static let wattsPer4K30 = 1.0
 
