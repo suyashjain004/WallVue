@@ -170,6 +170,7 @@ final class AppModel {
                     detailID = wallpaper.id
                 }
             } catch {
+                Log.error(.catalogue, "Couldn't add \(entry.id): \(Log.describe(error))")
                 library.lastError = "Couldn't download “\(entry.title)”. \(error.localizedDescription)"
             }
         }
@@ -254,7 +255,9 @@ final class AppModel {
                 let update = try await UpdateChecker.check(current: current, repository: repository)
                 defaults.set(Date().timeIntervalSince1970, forKey: SettingsKey.lastUpdateCheck)
                 updateState = update.map(UpdateState.available) ?? .upToDate
+                Log.info(.app, "Update check: \(update.map { "version \($0.version) available" } ?? "up to date")")
             } catch {
+                Log.warning(.app, "Update check failed: \(Log.describe(error))")
                 updateState = userInitiated ? .failed : previous
             }
         }
@@ -353,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchedAtLogin = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        Log.info(.app, Diagnostics.launchSummary)
         // macOS marks the launch it does for a login item.
         if let event = NSAppleEventManager.shared().currentAppleEvent,
            event.eventID == AEEventID(kAEOpenApplication),
@@ -365,6 +369,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel.shared
         model.engine.start()
         model.checkForUpdates(userInitiated: false)
+
+        // For scripted checks and support: `open --env WALLVUE_DIAGNOSTICS_PATH=/path/report.txt WallVue.app`
+        // writes the diagnostics report there a few seconds after launch.
+        if let path = ProcessInfo.processInfo.environment["WALLVUE_DIAGNOSTICS_PATH"], !path.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                try? Diagnostics.report(for: model).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
         Task { await model.catalogue.refresh() }
 
         // Started by macOS at login: play the wallpaper without putting a
@@ -477,6 +489,13 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { openWindow(id: "settings") }
                 .keyboardShortcut(",")
+        }
+        CommandGroup(replacing: .help) {
+            if let repository = AppInfo.repositoryURL {
+                Button("Report a Problem…") { NSWorkspace.shared.open(repository.appendingPathComponent("issues")) }
+            }
+            Button("Export Diagnostics…") { Diagnostics.export(for: model) }
+            Button("Show Log File") { Diagnostics.showLogInFinder() }
         }
         CommandGroup(replacing: .appTermination) {
             Button("Quit \(AppInfo.name)") { NSApp.terminate(nil) }

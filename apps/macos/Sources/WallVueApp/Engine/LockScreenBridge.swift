@@ -83,6 +83,7 @@ final class LockScreenBridge {
 
     func apply(_ wallpaper: Wallpaper) async {
         guard Self.isSupported || !paths.touchesSystem else {
+            Log.info(.lockScreen, "Not available on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
             status = .failed(Self.unsupportedReason)
             return
         }
@@ -103,8 +104,10 @@ final class LockScreenBridge {
                 restartWallpaperAgent()
             }
             status = .active(wallpaper.id)
+            Log.info(.lockScreen, "Lock Screen video installed")
         } catch {
             guard token == generation else { return }
+            Log.error(.lockScreen, "Lock Screen video failed: \(Log.describe(error))")
             status = .failed(error.localizedDescription)
         }
     }

@@ -148,3 +148,47 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertNil(UpdateChecker.releasesAPI(forRepository: URL(string: "https://example.com/a/b")!))
     }
 }
+
+final class LogTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("wallvue-log-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    func testLinesAreReadBackInOrder() {
+        let writer = LogWriter(folder: folder)
+        for i in 1...5 { writer.append("line \(i)") }
+        XCTAssertEqual(writer.recentLines(limit: 3), ["line 3", "line 4", "line 5"])
+    }
+
+    func testAFullFileRotatesAndOldLinesStayReadable() throws {
+        let writer = LogWriter(folder: folder, limit: 200)
+        for i in 1...40 { writer.append(String(format: "line %02d with some padding", i)) }
+        let lines = writer.recentLines(limit: 1000)
+        XCTAssertEqual(lines.last, "line 40 with some padding")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: writer.previousURL.path))
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: writer.fileURL.path)[.size] as? NSNumber)
+        XCTAssertLessThanOrEqual(size.intValue, 200)
+        // Lines are in order across the two files, with no repeats.
+        let numbers = lines.compactMap { Int($0.split(separator: " ")[1]) }
+        XCTAssertEqual(numbers, numbers.sorted())
+        XCTAssertEqual(Set(numbers).count, numbers.count)
+    }
+
+    func testALineIsOneLineWithTimeLevelAndArea() {
+        let line = Log.line(.warning, .catalogue, "first\nsecond", at: Date(timeIntervalSince1970: 0))
+        XCTAssertFalse(line.contains("\n"))
+        XCTAssertTrue(line.contains("WARN  [catalogue] first ⏎ second"), line)
+    }
+
+    func testErrorsAreDescribedWithTheirCodes() {
+        let underlying = NSError(domain: NSURLErrorDomain, code: -1009, userInfo: [NSLocalizedDescriptionKey: "Offline"])
+        let error = NSError(domain: "Outer", code: 7, userInfo: [NSLocalizedDescriptionKey: "Failed", NSUnderlyingErrorKey: underlying])
+        XCTAssertEqual(Log.describe(error), "Failed [Outer 7] ← Offline [NSURLErrorDomain -1009]")
+    }
+}

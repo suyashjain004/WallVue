@@ -661,6 +661,7 @@ private struct StoragePane: View {
 }
 
 private struct HelpPane: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var copied = false
 
@@ -691,6 +692,18 @@ private struct HelpPane: View {
             } label: {
                 Text("System information")
                 Text(systemInfo)
+            }
+            LabeledContent {
+                Button("Export…") { Diagnostics.export(for: model) }
+            } label: {
+                Text("Diagnostics report")
+                Text("A text file with your settings, displays, wallpapers and WallVue's recent log. Attach it when you report a problem.")
+            }
+            LabeledContent {
+                Button("Show in Finder") { Diagnostics.showLogInFinder() }
+            } label: {
+                Text("Log file")
+                Text(Log.fileURL.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
             }
         }
 

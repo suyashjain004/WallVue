@@ -82,7 +82,13 @@ public final class LibraryStore {
             }
             importsInProgress -= 1
         }
-        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
+        for wallpaper in added {
+            Log.info(.library, "Imported \(wallpaper.kind.rawValue) \(wallpaper.width)×\(wallpaper.height), \(wallpaper.sizeLabel)")
+        }
+        if !failures.isEmpty {
+            lastError = failures.joined(separator: "\n")
+            Log.warning(.library, "Import problems: \(failures.joined(separator: " | "))")
+        }
         return added
     }
 
@@ -218,6 +224,7 @@ public final class LibraryStore {
             try? FileManager.default.removeItem(at: partial)
             try? FileManager.default.removeItem(at: destination)
             lastError = "Couldn't make a loop from “\(wallpaper.title)”. \(error.localizedDescription)"
+            Log.error(.library, "Loop maker failed: \(Log.describe(error))")
             return nil
         }
     }

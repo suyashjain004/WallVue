@@ -20,9 +20,12 @@ extension NSScreen {
 final class VideoSurface {
     let player = AVQueuePlayer()
     let layer: AVPlayerLayer
-    private var looper: AVPlayerLooper?
+    private(set) var looper: AVPlayerLooper?
+    let url: URL
+    let createdAt = Date()
 
     init(url: URL) {
+        self.url = url
         let item = AVPlayerItem(asset: AVURLAsset(url: url))
         player.isMuted = true
         player.automaticallyWaitsToMinimizeStalling = false
@@ -31,6 +34,45 @@ final class VideoSurface {
         player.allowsExternalPlayback = false
         looper = AVPlayerLooper(player: player, templateItem: item)
         layer = AVPlayerLayer(player: player)
+    }
+
+    /// What AVFoundation says about this surface, for the log.
+    var stateDescription: String {
+        var parts = [
+            "player=\(Self.name(player.status))",
+            "rate=\(player.rate)",
+            "ready=\(layer.isReadyForDisplay)",
+            "items=\(player.items().count)",
+        ]
+        if let item = player.currentItem {
+            parts.append("item=\(Self.name(item.status))")
+            if let error = item.error { parts.append("itemError=\(Log.describe(error))") }
+            if let last = item.errorLog()?.events.last {
+                parts.append("errorLog=\(last.errorDomain) \(last.errorStatusCode) \(last.errorComment ?? "")")
+            }
+        }
+        if let error = player.error { parts.append("playerError=\(Log.describe(error))") }
+        if let looper {
+            parts.append("looper=\(looper.status == .failed ? "failed" : looper.status == .ready ? "ready" : "unknown")")
+            if let error = looper.error { parts.append("looperError=\(Log.describe(error))") }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private static func name(_ status: AVPlayer.Status) -> String {
+        switch status {
+        case .readyToPlay: return "ready"
+        case .failed: return "failed"
+        default: return "unknown"
+        }
+    }
+
+    private static func name(_ status: AVPlayerItem.Status) -> String {
+        switch status {
+        case .readyToPlay: return "ready"
+        case .failed: return "failed"
+        default: return "unknown"
+        }
     }
 
     func tearDown() {
@@ -62,6 +104,9 @@ final class DesktopWindowController {
     private var surface: VideoSurface?
     private var readyObservation: NSKeyValueObservation?
     private var occlusionObserver: NSObjectProtocol?
+    private var lastLoggedVisible: Bool?
+    private var stallCheck: Task<Void, Never>?
+    private var lastPlaying: Bool?
 
     /// False when other windows completely cover this display's desktop.
     var isDesktopVisible: Bool { window.occlusionState.contains(.visible) }
@@ -95,8 +140,30 @@ final class DesktopWindowController {
         occlusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.onVisibilityChange?() }
+            Task { @MainActor in
+                guard let self else { return }
+                let visible = self.isDesktopVisible
+                if visible != self.lastLoggedVisible {
+                    self.lastLoggedVisible = visible
+                    Log.info(.playback, "Desktop \(visible ? "visible" : "covered") on \(self.displayKey.prefix(8))")
+                }
+                self.onVisibilityChange?()
+            }
         }
+        Log.info(.playback, "Desktop window for \(screen.localizedName) \(Int(screen.frame.width))×\(Int(screen.frame.height)) at level \(window.level.rawValue)")
+    }
+
+    /// For diagnostics: what this display's window and video are doing.
+    var diagnosticsLine: String {
+        var parts = [
+            "window: onScreen=\(window.isVisible) occlusionVisible=\(isDesktopVisible) level=\(window.level.rawValue) frame=\(Int(window.frame.width))×\(Int(window.frame.height))",
+        ]
+        if let surface {
+            parts.append("video: \(surface.url.lastPathComponent) \(surface.stateDescription)")
+        } else {
+            parts.append("video: none")
+        }
+        return parts.joined(separator: " · ")
     }
 
     func update(screen: NSScreen) {
@@ -118,6 +185,8 @@ final class DesktopWindowController {
         wallpaperID = id
 
         let previous = surface
+        let exists = FileManager.default.fileExists(atPath: url.path)
+        Log.info(.playback, "Showing \(url.lastPathComponent) on \(displayKey.prefix(8))\(exists ? "" : " — FILE MISSING")")
         let next = VideoSurface(url: url)
         next.layer.frame = rootLayer.bounds
         next.layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
@@ -132,6 +201,8 @@ final class DesktopWindowController {
             Task { @MainActor in
                 guard let self, self.surface === next else { return }
                 self.readyObservation = nil
+                self.stallCheck?.cancel()
+                Log.info(.playback, String(format: "First frame of %@ after %.2f s", next.url.lastPathComponent, Date().timeIntervalSince(next.createdAt)))
                 CATransaction.begin()
                 CATransaction.setAnimationDuration(0.6)
                 CATransaction.setCompletionBlock {
@@ -143,6 +214,14 @@ final class DesktopWindowController {
         }
 
         window.orderFront(nil)
+
+        // If nothing shows up, say why in the log.
+        stallCheck?.cancel()
+        stallCheck = Task { [weak self, weak next] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled, let self, let next, self.surface === next, !next.layer.isReadyForDisplay else { return }
+            Log.error(.playback, "No frame of \(next.url.lastPathComponent) after 10 s: \(next.stateDescription)")
+        }
     }
 
     func apply(
@@ -171,6 +250,10 @@ final class DesktopWindowController {
         }
         surface.player.isMuted = muted
         surface.player.volume = volume
+        if playing != lastPlaying {
+            lastPlaying = playing
+            Log.info(.playback, "\(playing ? "Playing" : "Paused") on \(displayKey.prefix(8))")
+        }
         if playing {
             if surface.player.rate != rate { surface.player.rate = rate }
         } else if surface.player.rate != 0 {
@@ -179,6 +262,8 @@ final class DesktopWindowController {
     }
 
     func close() {
+        stallCheck?.cancel()
+        Log.info(.playback, "Desktop window closed on \(displayKey.prefix(8))")
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
         occlusionObserver = nil
         readyObservation = nil

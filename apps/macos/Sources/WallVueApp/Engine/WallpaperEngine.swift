@@ -101,6 +101,7 @@ final class WallpaperEngine {
         schedule = DaySchedule.load()
         schedule.prune(keeping: valid)
 
+        Log.info(.playback, "Engine starting: \(library.wallpapers.count) wallpapers in the library, resume=\(settings.restoreOnLaunch), current=\(state.defaultWallpaperID.map { String($0.uuidString.prefix(8)) } ?? "none")")
         installObservers()
         power.onChange = { [weak self] in self?.applyPlayback() }
         power.start()
@@ -115,6 +116,7 @@ final class WallpaperEngine {
     /// Sets `wallpaper` on one display, or on every display when `displayKey`
     /// is nil (which also clears per-display overrides).
     func setWallpaper(_ wallpaper: Wallpaper, onDisplay displayKey: String? = nil) {
+        Log.info(.playback, "Set \(wallpaper.kind.rawValue) \(wallpaper.fileName) (\(wallpaper.width)×\(wallpaper.height), \(wallpaper.origin.rawValue)) on \(displayKey.map { String($0.prefix(8)) } ?? "all displays")\(wallpaper.isOnDisk ? "" : " — FILE MISSING")")
         if let displayKey {
             state.assignments[displayKey] = wallpaper.id
         } else {
@@ -159,6 +161,7 @@ final class WallpaperEngine {
     /// Stops playback everywhere and restores the wallpapers that were there
     /// before the app replaced them.
     func stop() {
+        Log.info(.playback, "Stop wallpaper")
         state.defaultWallpaperID = nil
         state.assignments = [:]
         userPaused = false
@@ -259,8 +262,12 @@ final class WallpaperEngine {
         for screen in screens {
             let key = screen.displayKey
             guard let wallpaper = library.wallpaper(id: state.wallpaperID(forDisplay: key)),
-                  wallpaper.kind == .video, wallpaper.isOnDisk
+                  wallpaper.kind == .video
             else { continue }
+            guard wallpaper.isOnDisk else {
+                Log.error(.playback, "\(wallpaper.fileName) is missing from the library folder; nothing to play on \(key.prefix(8))")
+                continue
+            }
             live.insert(key)
 
             let controller: DesktopWindowController
@@ -325,7 +332,10 @@ final class WallpaperEngine {
             )
             if key == audioKey, case .pause(let reason) = decision { mainReason = reason }
         }
-        if pauseReason != mainReason { pauseReason = mainReason }
+        if pauseReason != mainReason {
+            Log.info(.playback, "Main display \(mainReason.map { "paused: \($0.rawValue)" } ?? "playing")")
+            pauseReason = mainReason
+        }
     }
 
     // MARK: System wallpaper
@@ -435,9 +445,32 @@ final class WallpaperEngine {
         observers.append((center, token))
     }
 
+    // MARK: Diagnostics
+
+    /// Plain-text lines describing what the engine is doing right now.
+    func diagnostics() -> [String] {
+        var lines = [
+            "Active: \(isActive) · user paused: \(userPaused) · status: \(statusLabel) · pause reason: \(pauseReason?.rawValue ?? "none")",
+            "Display asleep: \(displayAsleep) · session locked: \(sessionLocked)",
+            "Power: on battery \(power.onBattery) · Low Power Mode \(power.lowPowerMode) · hot \(power.thermallyConstrained)",
+            "In use: camera \(calls.signals.camera) · microphone \(calls.signals.microphone) · screen captured \(calls.signals.screen)",
+            "Desktop windows: \(windows.count) for \(displays.count) display(s)",
+        ]
+        for display in displays {
+            let wallpaper = self.wallpaper(onDisplay: display.id)
+            lines.append("• \(display.name)\(display.isMain ? " (main)" : "") \(display.detail) · id \(display.id.prefix(8)) · wallpaper: \(wallpaper.map { "\($0.fileName) \($0.kind.rawValue) onDisk=\($0.isOnDisk)" } ?? "none")")
+            if let controller = windows[display.id] {
+                lines.append("  \(controller.diagnosticsLine)")
+            }
+        }
+        lines.append("Lock Screen: supported \(LockScreenBridge.isSupported) · status \(String(describing: lockScreen.status))")
+        return lines
+    }
+
     private func settingsDidChange() {
         let fresh = SettingsSnapshot.load()
         guard fresh != settings else { return }
+        Log.info(.app, "Settings changed")
         let old = settings
         settings = fresh
         updateCallWatching()

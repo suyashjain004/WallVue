@@ -191,12 +191,27 @@ public final class CatalogueStore {
 
         var request = URLRequest(url: remote, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse).map({ $0.statusCode == 200 }) ?? true,   // file URLs have no status
-              let list = try? Catalogue.entries(inIndexJSON: data)
-        else {
+        let data: Data
+        do {
+            let (body, response) = try await session.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {   // file URLs have no status
+                Log.warning(.catalogue, "List refresh from \(remote.absoluteString) answered HTTP \(http.statusCode)")
+                refreshFailed = true
+                return
+            }
+            data = body
+        } catch {
+            Log.warning(.catalogue, "List refresh from \(remote.absoluteString) failed: \(Log.describe(error))")
             refreshFailed = true
             return
+        }
+        guard let list = try? Catalogue.entries(inIndexJSON: data) else {
+            Log.warning(.catalogue, "The list from \(remote.absoluteString) couldn't be read (\(data.count) bytes)")
+            refreshFailed = true
+            return
+        }
+        if refreshFailed || list != entries {
+            Log.info(.catalogue, "List refreshed: \(list.count) wallpapers")
         }
         refreshFailed = false
         lastRefresh = Date()
@@ -238,10 +253,14 @@ public final class CatalogueStore {
         progress[entry.id] = 0
         defer { progress[entry.id] = nil }
         var failure: Error = CatalogueError.unavailable
+        Log.info(.catalogue, "Downloading \(entry.id) (\(Format.bytes(entry.size)))")
         for url in entry.files {
             do {
-                return try await fetch(url, id: entry.id)
+                let file = try await fetch(url, id: entry.id)
+                Log.info(.catalogue, "Downloaded \(entry.id) from \(url.host ?? url.path)")
+                return file
             } catch {
+                Log.warning(.catalogue, "Download of \(entry.id) from \(url.absoluteString) failed: \(Log.describe(error))")
                 failure = (error as? CatalogueError) ?? CatalogueError.unavailable
             }
         }
@@ -261,8 +280,17 @@ public final class CatalogueStore {
         defer { observation?.invalidate() }
         return try await withCheckedThrowingContinuation { continuation in
             let task = session.downloadTask(with: url) { temporary, response, error in
-                guard error == nil, let temporary, (response as? HTTPURLResponse)?.statusCode == 200 else {
-                    continuation.resume(throwing: CatalogueError.unavailable)
+                if let error {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                guard let temporary, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    let final = response?.url?.host ?? "?"
+                    continuation.resume(throwing: NSError(
+                        domain: "WallVue.Download", code: status,
+                        userInfo: [NSLocalizedDescriptionKey: "HTTP \(status) from \(final)"]
+                    ))
                     return
                 }
                 // The temporary file vanishes when this handler returns.
