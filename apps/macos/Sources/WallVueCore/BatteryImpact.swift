@@ -39,3 +39,41 @@ public enum BatteryImpact {
         return minutes >= 60 ? String(format: "%d h %02d min", minutes / 60, minutes % 60) : "\(minutes) min"
     }
 }
+
+/// The words of the question asked before playing on battery.
+public struct BatteryWarning: Equatable, Sendable {
+    public let title: String
+    public let message: String
+
+    /// - Parameters:
+    ///   - level: battery charge in percent, if known.
+    ///   - percentPerHour: estimated battery use of the wallpaper, if known.
+    ///   - timeLeft: macOS's estimate of time left, already formatted.
+    public static func make(
+        level: Int?, lowPowerMode: Bool, wallpaperTitle: String?, percentPerHour: Int?, timeLeft: String?
+    ) -> BatteryWarning {
+        let title: String
+        if let level, level <= 20 {
+            title = "Your battery is low (\(level)%)"
+        } else if lowPowerMode {
+            title = "Low Power Mode is on"
+        } else if let level {
+            title = "Your Mac is on battery (\(level)%)"
+        } else {
+            title = "Your Mac is on battery"
+        }
+
+        var message: String
+        if let percentPerHour {
+            let name = wallpaperTitle.map { "“\($0)”" } ?? "the wallpaper"
+            message = "Playing \(name) uses about \(percentPerHour)% of your battery an hour, so your Mac will run down faster."
+        } else {
+            message = "Playing the wallpaper makes your Mac run down faster."
+        }
+        if let timeLeft {
+            message += " macOS expects about \(timeLeft) left right now."
+        }
+        message += "\n\nIf you play it, it keeps playing until you plug in or pause it."
+        return BatteryWarning(title: title, message: message)
+    }
+}

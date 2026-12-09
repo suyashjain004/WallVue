@@ -221,28 +221,14 @@ final class AppModel {
         )
         let percent = BatteryImpact.percentPerHour(extraWatts: watts, batteryWattHours: report.wattHours)
 
+        let warning = BatteryWarning.make(
+            level: report.level, lowPowerMode: report.lowPowerMode, wallpaperTitle: wallpaper?.title,
+            percentPerHour: percent, timeLeft: report.timeLeft.flatMap(BatteryImpact.timeLeftLabel)
+        )
         let alert = NSAlert()
         alert.alertStyle = .warning
-        if let level = report.level, level <= 20 {
-            alert.messageText = "Your battery is low (\(level)%)"
-        } else if report.lowPowerMode {
-            alert.messageText = "Low Power Mode is on"
-        } else if let level = report.level {
-            alert.messageText = "Your Mac is on battery (\(level)%)"
-        } else {
-            alert.messageText = "Your Mac is on battery"
-        }
-        var text = ""
-        if let percent {
-            text = "Playing \(wallpaper.map { "“\($0.title)”" } ?? "the wallpaper") uses about \(percent)% of your battery an hour, so your Mac will run down faster."
-        } else {
-            text = "Playing the wallpaper makes your Mac run down faster."
-        }
-        if let timeLeft = report.timeLeft.flatMap(BatteryImpact.timeLeftLabel) {
-            text += " macOS expects about \(timeLeft) left right now."
-        }
-        text += "\n\nIf you play it, it keeps playing until you plug in or pause it."
-        alert.informativeText = text
+        alert.messageText = warning.title
+        alert.informativeText = warning.message
         alert.addButton(withTitle: "Play Anyway")
         alert.addButton(withTitle: "Keep Paused")
         alert.showsSuppressionButton = true

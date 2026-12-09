@@ -72,3 +72,32 @@ final class BatteryImpactTests: XCTestCase {
         XCTAssertNil(BatteryImpact.timeLeftLabel(seconds: .infinity))
     }
 }
+
+final class BatteryWarningTests: XCTestCase {
+    func testTitleSaysWhyInOrderOfUrgency() {
+        func title(_ level: Int?, _ lowPower: Bool) -> String {
+            BatteryWarning.make(level: level, lowPowerMode: lowPower, wallpaperTitle: nil, percentPerHour: nil, timeLeft: nil).title
+        }
+        XCTAssertEqual(title(20, false), "Your battery is low (20%)")
+        XCTAssertEqual(title(12, true), "Your battery is low (12%)")
+        XCTAssertEqual(title(21, true), "Low Power Mode is on")
+        XCTAssertEqual(title(87, false), "Your Mac is on battery (87%)")
+        XCTAssertEqual(title(nil, false), "Your Mac is on battery")
+        XCTAssertEqual(title(nil, true), "Low Power Mode is on")
+    }
+
+    func testMessageNamesTheWallpaperTheCostAndTimeLeft() {
+        let warning = BatteryWarning.make(
+            level: 63, lowPowerMode: false, wallpaperTitle: "Aurora Veil", percentPerHour: 3, timeLeft: "2 h 05 min"
+        )
+        XCTAssertTrue(warning.message.hasPrefix("Playing “Aurora Veil” uses about 3% of your battery an hour"), warning.message)
+        XCTAssertTrue(warning.message.contains("macOS expects about 2 h 05 min left right now."))
+        XCTAssertTrue(warning.message.hasSuffix("until you plug in or pause it."))
+    }
+
+    func testMessageWithoutAnEstimateStaysGeneral() {
+        let warning = BatteryWarning.make(level: 50, lowPowerMode: false, wallpaperTitle: "X", percentPerHour: nil, timeLeft: nil)
+        XCTAssertTrue(warning.message.hasPrefix("Playing the wallpaper makes your Mac run down faster."))
+        XCTAssertFalse(warning.message.contains("macOS expects"))
+    }
+}

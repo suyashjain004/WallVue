@@ -54,8 +54,13 @@ final class PowerMonitor {
         onBattery = (type as String) == "Battery Power"
     }
 
-    /// Battery charge in percent, if this Mac has a battery.
+    /// Battery charge in percent, if this Mac has a battery. For testing
+    /// the low-battery warning, `WALLVUE_SIMULATE_BATTERY_LEVEL` in the
+    /// launch environment overrides the reading.
     var batteryLevel: Int? {
+        if let simulated = ProcessInfo.processInfo.environment["WALLVUE_SIMULATE_BATTERY_LEVEL"].flatMap(Int.init) {
+            return simulated
+        }
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef]
         else { return nil }
